@@ -7,16 +7,19 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.*;
+import java.time.Clock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 @Component
 public class DataStore {
     private final Path file;
+    private final Clock clock;
     private AppData data = new AppData();
 
-    public DataStore(@Value("${app.data-file}") String path) {
+    public DataStore(@Value("${app.data-file}") String path, Clock clock) {
         this.file = Path.of(path);
+        this.clock = clock;
         try {
             Files.createDirectories(file.toAbsolutePath().getParent());
             if (Files.exists(file)) data = Util.MAPPER.readValue(file.toFile(), AppData.class);
@@ -36,7 +39,7 @@ public class DataStore {
     }
 
     public void audit(Integer actorId, String action, String target) {
-        write(d -> d.audit.add(new AppData.Audit(Util.nowUtc(), actorId, action, target)));
+        write(d -> d.audit.add(new AppData.Audit(Util.nowUtc(clock), actorId, action, target)));
     }
 
     private void save() {

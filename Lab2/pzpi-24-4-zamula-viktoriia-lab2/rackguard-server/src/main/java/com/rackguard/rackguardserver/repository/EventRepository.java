@@ -52,6 +52,11 @@ public class EventRepository extends BaseRepository {
         return jdbc.queryForObject("SELECT COUNT_BIG(*) FROM dbo.SecurityLogs" + where(f, args), Long.class, args.toArray());
     }
 
+    public long countAnomalies() {
+        Long cnt = jdbc.queryForObject("SELECT COUNT_BIG(*) FROM dbo.SecurityLogs WHERE IsAnomaly = 1", Long.class);
+        return cnt == null ? 0L : cnt;
+    }
+
     public List<DoorEvent> find(Filter f) {
         List<Object> args = new ArrayList<>();
         return jdbc.query("SELECT * FROM dbo.SecurityLogs" + where(f, args) + " ORDER BY EventTime, EventId",

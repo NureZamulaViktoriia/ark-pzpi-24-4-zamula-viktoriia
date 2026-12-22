@@ -4,8 +4,6 @@ import com.rackguard.rackguardserver.repository.DbObjectsRepository;
 import com.rackguard.rackguardserver.security.Auth;
 import com.rackguard.rackguardserver.service.RequestService;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,7 +15,7 @@ import java.util.List;
 @Tag(name = "Admin: requests and permissions")
 public class AdminRequestController {
     public record CommentBody(String comment) {}
-    public record ReasonBody(@NotBlank String reason) {}
+    public record ReasonBody(String reason) {}
 
     private final RequestService requests;
     private final DbObjectsRepository db;
@@ -36,13 +34,13 @@ public class AdminRequestController {
     }
 
     @PostMapping("/requests/{id}/reject")
-    public RequestService.View reject(@PathVariable Integer id, @Valid @RequestBody ReasonBody b) {
-        return requests.reject(Auth.userId(), id, b.reason());
+    public RequestService.View reject(@PathVariable Integer id, @RequestBody(required = false) ReasonBody b) {
+        return requests.reject(Auth.userId(), id, b == null ? null : b.reason());
     }
 
     @PostMapping("/permissions/{id}/cancel")
-    public RequestService.View cancel(@PathVariable Integer id, @Valid @RequestBody ReasonBody b) {
-        return requests.cancelPermission(Auth.userId(), id, b.reason());
+    public RequestService.View cancel(@PathVariable Integer id, @RequestBody(required = false) ReasonBody b) {
+        return requests.cancelPermission(Auth.userId(), id, b == null ? null : b.reason());
     }
 
     @GetMapping("/rooms/{roomId}/calendar")

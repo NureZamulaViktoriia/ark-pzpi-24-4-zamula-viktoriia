@@ -60,7 +60,6 @@ public class AccountController {
 
     @GetMapping("/api/health")
     public Map<String, String> health() {
-        EventService.Health h = events.health(prefs.get(0));
-        return Map.of("api", h.api(), "database", h.database());
+        return events.basicHealth();
     }
 }

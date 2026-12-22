@@ -19,6 +19,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -28,16 +29,21 @@ import java.util.List;
 @Service
 public class SystemService {
     public record CertView(AppData.Cert cert, long daysLeft, boolean expiringSoon) {}
+    public record AuditPage(List<AppData.Audit> items, int page, int size, long total) {}
 
     private static final Logger log = LoggerFactory.getLogger(SystemService.class);
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
+    private static final int DEFAULT_PAGE_SIZE = 50;
+    private static final int MAX_PAGE_SIZE = 100;
+
     private final DataStore store;
     private final JdbcTemplate jdbc;
     private final EventRepository events;
+    private final Clock clock;
     private final String backupDir, masterUrl, database, dbUser, dbPassword;
     private final int keep;
 
-    public SystemService(DataStore store, JdbcTemplate jdbc, EventRepository events,
+    public SystemService(DataStore store, JdbcTemplate jdbc, EventRepository events, Clock clock,
                          @Value("${app.backup.directory}") String backupDir, @Value("${app.backup.master-url}") String masterUrl,
                          @Value("${app.backup.database}") String database, @Value("${app.backup.keep}") int keep,
                          @Value("${spring.datasource.username}") String dbUser, @Value("${spring.datasource.password}") String dbPassword) {
@@ -45,6 +51,7 @@ public class SystemService {
         this.store = store;
         this.jdbc = jdbc;
         this.events = events;
+        this.clock = clock;
         this.backupDir = backupDir;
         this.masterUrl = masterUrl;
         this.database = database;
@@ -56,7 +63,8 @@ public class SystemService {
     public AppData.Settings settings() { return store.read(d -> d.settings); }
 
     public AppData.Settings updateSettings(AppData.Settings s, Integer actorId) {
-        if (s.maxVisitHours() < 1 || s.maxVisitHours() > 24 || s.commandTtlSeconds() < 5 || s.commandTtlSeconds() > 120
+        if (s == null || s.maxVisitHours() < 1 || s.maxVisitHours() > 24
+                || s.commandTtlSeconds() < 5 || s.commandTtlSeconds() > 120
                 || s.temperatureThresholdC() < 10 || s.temperatureThresholdC() > 80
                 || s.retentionMonths() < 1 || s.retentionMonths() > 120) {
             throw ApiException.bad("settings.invalid");
@@ -66,12 +74,24 @@ public class SystemService {
         return s;
     }
 
-    public List<AppData.Audit> audit(LocalDateTime from, LocalDateTime to) {
-        return store.read(d -> d.audit.stream().filter(a -> !a.at().isBefore(from) && a.at().isBefore(to)).toList());
+    public AuditPage audit(LocalDateTime from, LocalDateTime to, Integer actorId, String action, int page, Integer size) {
+        int safePage = Math.max(page, 0);
+        int safeSize = size == null ? DEFAULT_PAGE_SIZE : Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+        String actionFilter = action == null || action.isBlank() ? null : action.trim().toUpperCase();
+        List<AppData.Audit> filtered = store.read(d -> d.audit.stream()
+                .filter(a -> from == null || !a.at().isBefore(from))
+                .filter(a -> to == null || a.at().isBefore(to))
+                .filter(a -> actorId == null || actorId.equals(a.actorId()))
+                .filter(a -> actionFilter == null || actionFilter.equalsIgnoreCase(a.action()))
+                .sorted(Comparator.comparing(AppData.Audit::at).reversed())
+                .toList());
+        int start = Math.min(safePage * safeSize, filtered.size());
+        int end = Math.min(start + safeSize, filtered.size());
+        return new AuditPage(filtered.subList(start, end), safePage, safeSize, filtered.size());
     }
 
     private CertView certView(AppData.Cert c) {
-        long days = Duration.between(Util.nowUtc(), c.notAfter()).toDays();
+        long days = Duration.between(Util.nowUtc(clock), c.notAfter()).toDays();
         return new CertView(c, days, "ACTIVE".equals(c.status()) && days <= 30);
     }
 
@@ -80,10 +100,11 @@ public class SystemService {
     public List<CertView> certificateWarnings() { return certificates().stream().filter(CertView::expiringSoon).toList(); }
 
     public AppData.Cert issueCertificate(String kind, String subject, int validDays, Integer actorId) {
+        LocalDateTime now = Util.nowUtc(clock);
         AppData.Cert c = store.update(d -> {
             int id = d.certs.stream().mapToInt(AppData.Cert::certId).max().orElse(0) + 1;
             AppData.Cert cert = new AppData.Cert(id, kind.toUpperCase(), subject, Util.randomHex(8),
-                    Util.nowUtc().plusDays(validDays), "ACTIVE");
+                    now.plusDays(validDays), "ACTIVE");
             d.certs.add(cert);
             return cert;
         });
@@ -110,17 +131,19 @@ public class SystemService {
     }
 
     public synchronized AppData.Backup createBackup(String trigger, Integer actorId) {
-        String file = database + "_" + Util.nowUtc().format(STAMP) + ".bak";
+        LocalDateTime now = Util.nowUtc(clock);
+        try { Files.createDirectories(Path.of(backupDir)); } catch (IOException ignored) { /* best effort */ }
+        String file = database + "_" + now.format(STAMP) + ".bak";
         String path = Path.of(backupDir, file).toString();
         jdbc.execute("BACKUP DATABASE [" + database + "] TO DISK = N'" + path.replace("'", "''") + "' WITH INIT, CHECKSUM");
         AppData.Backup b = store.update(d -> {
             int id = d.backups.stream().mapToInt(AppData.Backup::backupId).max().orElse(0) + 1;
-            AppData.Backup rec = new AppData.Backup(id, file, path, Util.nowUtc());
+            AppData.Backup rec = new AppData.Backup(id, file, path, Util.nowUtc(clock));
             d.backups.add(rec);
             return rec;
         });
         store.audit(actorId, "BACKUP_CREATE", "backup:" + b.backupId() + " " + trigger);
-        for (AppData.Backup old : backups().stream().skip(keep).toList()) {      // keep the last N copies
+        for (AppData.Backup old : backups().stream().skip(keep).toList()) {
             try { Files.deleteIfExists(Path.of(old.path())); } catch (IOException ignored) { /* best effort */ }
             store.write(d -> d.backups.removeIf(x -> x.backupId().equals(old.backupId())));
         }
@@ -152,7 +175,7 @@ public class SystemService {
 
     @Scheduled(cron = "0 30 3 * * *")
     public void retention() {
-        int n = events.anonymizeOlderThan(Util.nowUtc().minusMonths(settings().retentionMonths()));
+        int n = events.anonymizeOlderThan(Util.nowUtc(clock).minusMonths(settings().retentionMonths()));
         if (n > 0) log.info("Retention: {} events anonymized", n);
     }
 }

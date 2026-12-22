@@ -44,7 +44,12 @@ public class AdminCatalogController {
     }
 
 
-    @GetMapping("/users") public List<UserService.View> users() { return users.list(); }
+    @GetMapping("/users")
+    public List<UserService.View> users(@RequestParam(required = false) String role,
+                                        @RequestParam(required = false) Boolean active,
+                                        @RequestParam(required = false) String query) {
+        return users.list(role, active, query);
+    }
     @GetMapping("/users/{id}") public UserService.View user(@PathVariable Integer id) { return users.get(id); }
 
     @PostMapping("/users")

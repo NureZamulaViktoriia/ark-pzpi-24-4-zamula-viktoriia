@@ -22,7 +22,6 @@ import java.util.List;
 @Tag(name = "Admin: log, analytics, LLM")
 public class AdminLogController {
     public record PeriodBody(@NotNull LocalDateTime from, @NotNull LocalDateTime to) {}
-    private static final String ISO = "yyyy-MM-dd'T'HH:mm:ss";
 
     private final EventService events;
     private final DbObjectsRepository db;
@@ -37,16 +36,17 @@ public class AdminLogController {
     }
 
     @GetMapping("/events")
-    public EventService.Page page(@RequestParam(required = false) @DateTimeFormat(pattern = ISO) LocalDateTime from,
-                                  @RequestParam(required = false) @DateTimeFormat(pattern = ISO) LocalDateTime to,
+    public EventService.Page page(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+                                  @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
                                   @RequestParam(required = false) Integer doorId, @RequestParam(required = false) Integer userId,
-                                  @RequestParam(required = false) String type, @RequestParam(defaultValue = "0") int page) {
-        return events.page(new EventRepository.Filter(from, to, doorId, userId, type), page, Auth.userId());
+                                  @RequestParam(required = false) String type, @RequestParam(defaultValue = "0") int page,
+                                  @RequestParam(required = false) Integer size) {
+        return events.page(new EventRepository.Filter(from, to, doorId, userId, type), page, size, Auth.userId());
     }
 
     @GetMapping("/export/events")
-    public ResponseEntity<byte[]> export(@RequestParam(required = false) @DateTimeFormat(pattern = ISO) LocalDateTime from,
-                                         @RequestParam(required = false) @DateTimeFormat(pattern = ISO) LocalDateTime to,
+    public ResponseEntity<byte[]> export(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+                                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
                                          @RequestParam(required = false) Integer doorId, @RequestParam(required = false) Integer userId,
                                          @RequestParam(required = false) String type, @RequestParam(defaultValue = "csv") String format) {
         return AdminCatalogController.download(
@@ -54,27 +54,27 @@ public class AdminLogController {
     }
 
     @GetMapping("/anomalies")
-    public List<DbObjectsRepository.AnomalyRow> anomalies(@RequestParam @DateTimeFormat(pattern = ISO) LocalDateTime from,
-                                                          @RequestParam @DateTimeFormat(pattern = ISO) LocalDateTime to) {
+    public List<DbObjectsRepository.AnomalyRow> anomalies(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+                                                          @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to) {
         return db.anomalies(from, to);
     }
 
     @GetMapping("/analytics/visits")
-    public List<AnalyticsService.Aggregate> visits(@RequestParam @DateTimeFormat(pattern = ISO) LocalDateTime from,
-                                                   @RequestParam @DateTimeFormat(pattern = ISO) LocalDateTime to,
+    public List<AnalyticsService.Aggregate> visits(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+                                                   @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
                                                    @RequestParam(defaultValue = "DAY") AnalyticsService.Period period) {
         return analytics.aggregate(from, to, period);
     }
 
     @GetMapping("/analytics/stats")
-    public AnalyticsService.Stats stats(@RequestParam @DateTimeFormat(pattern = ISO) LocalDateTime from,
-                                        @RequestParam @DateTimeFormat(pattern = ISO) LocalDateTime to) {
+    public AnalyticsService.Stats stats(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+                                        @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to) {
         return analytics.stats(from, to);
     }
 
     @GetMapping("/analytics/dashboard")
-    public AnalyticsService.Dashboard dashboard(@RequestParam @DateTimeFormat(pattern = ISO) LocalDateTime from,
-                                                @RequestParam @DateTimeFormat(pattern = ISO) LocalDateTime to) {
+    public AnalyticsService.Dashboard dashboard(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+                                                @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to) {
         return analytics.dashboard(from, to, Auth.userId());
     }
 

@@ -31,9 +31,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Locale;
 
 @Configuration
 public class SecurityConfig {
@@ -44,9 +46,10 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration c = new CorsConfiguration();
-        c.setAllowedOriginPatterns(List.of("*"));
-        c.setAllowedMethods(List.of("*"));
+        c.setAllowedOriginPatterns(List.of("http://localhost:5173", "http://127.0.0.1:5173", "*"));
+        c.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         c.setAllowedHeaders(List.of("*"));
+        c.setExposedHeaders(List.of("Content-Disposition"));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", c);
         return source;
@@ -54,7 +57,8 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http, JwtService jwt, UserRepository users,
-                                           CatalogRepository doors, CatalogService catalog, ObjectMapper mapper, MessageSource messages,
+                                           CatalogRepository doors, CatalogService catalog, ObjectMapper mapper,
+                                           MessageSource messages, Clock clock,
                                            @Value("${app.device.skew-seconds}") int skewSeconds) throws Exception {
 
         http.csrf(c -> c.disable())
@@ -67,21 +71,22 @@ public class SecurityConfig {
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/requests/**", "/api/visits/**").hasRole("VISITOR")
                         .anyRequest().authenticated())
-                .addFilterBefore(new DeviceFilter(doors, catalog, skewSeconds), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new DeviceFilter(doors, catalog, skewSeconds, clock), UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(new JwtFilter(jwt, users), UsernamePasswordAuthenticationFilter.class)
                 .exceptionHandling(e -> e
-                        .authenticationEntryPoint((req, res, ex) -> error(req, res, 401, "error.unauthorized", mapper, messages))
-                        .accessDeniedHandler((req, res, ex) -> error(req, res, 403, "error.forbidden", mapper, messages)));
+                        .authenticationEntryPoint((req, res, ex) -> error(req, res, 401, "error.unauthorized", mapper, messages, clock))
+                        .accessDeniedHandler((req, res, ex) -> error(req, res, 403, "error.forbidden", mapper, messages, clock)));
         return http.build();
     }
 
     private static void error(HttpServletRequest req, HttpServletResponse res, int status, String code,
-                              ObjectMapper mapper, MessageSource messages) throws IOException {
+                              ObjectMapper mapper, MessageSource messages, Clock clock) throws IOException {
         res.setStatus(status);
         res.setContentType(MediaType.APPLICATION_JSON_VALUE);
         res.setCharacterEncoding("UTF-8");
+        Locale locale = req.getLocale() != null ? req.getLocale() : Locale.ENGLISH;
         mapper.writeValue(res.getOutputStream(),
-                new ApiError(code, messages.getMessage(code, null, req.getLocale()), OffsetDateTime.now()));
+                new ApiError(code, messages.getMessage(code, null, code, locale), OffsetDateTime.now(clock)));
     }
 
     private static class JwtFilter extends OncePerRequestFilter {
@@ -112,9 +117,10 @@ public class SecurityConfig {
         private final CatalogRepository doors;
         private final CatalogService catalog;
         private final int skew;
+        private final Clock clock;
 
-        DeviceFilter(CatalogRepository doors, CatalogService catalog, int skew) {
-            this.doors = doors; this.catalog = catalog; this.skew = skew;
+        DeviceFilter(CatalogRepository doors, CatalogService catalog, int skew, Clock clock) {
+            this.doors = doors; this.catalog = catalog; this.skew = skew; this.clock = clock;
         }
 
         @Override
@@ -141,7 +147,7 @@ public class SecurityConfig {
 
         private boolean fresh(String ts) {
             try {
-                return Math.abs(Instant.now().getEpochSecond() - Long.parseLong(ts)) <= skew;
+                return Math.abs(Instant.now(clock).getEpochSecond() - Long.parseLong(ts)) <= skew;
             } catch (NumberFormatException e) {
                 return false;
             }

@@ -53,6 +53,11 @@ public class UserRepository extends BaseRepository {
         return jdbc.queryForObject("SELECT dbo.fn_CountActiveUsersByRole(?)", Integer.class, role);
     }
 
+    public int countByRole(String role) {
+        Integer cnt = jdbc.queryForObject("SELECT COUNT(*) FROM dbo.Users WHERE Role = ?", Integer.class, role);
+        return cnt == null ? 0 : cnt;
+    }
+
     public void anonymize(Integer id) {
         jdbc.update("UPDATE dbo.Users SET Name = ?, Email = ?, PasswordHash = '!', RfidTag = NULL, IsActive = 0 "
                 + "WHERE UserId = ?", "Anonymized-" + id, "anonymized-" + id + "@anonymized.invalid", id);

@@ -1,12 +1,15 @@
 package com.rackguard.rackguardserver.repository;
 
 import com.rackguard.rackguardserver.model.AccessRequest;
+import com.rackguard.rackguardserver.util.Const;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Repository
@@ -33,9 +36,10 @@ public class RequestRepository extends BaseRepository {
     }
 
     public Integer insertViaProc(Integer userId, Integer roomId, String purpose, LocalDateTime start, LocalDateTime end) {
-        callProc("{call dbo.sp_InsertAccessRequest(?, ?, ?, ?, ?)}", userId, roomId, purpose, start, end);
+        List<String> warnings = callProc("{call dbo.sp_InsertAccessRequest(?, ?, ?, ?, ?)}", userId, roomId, purpose, start, end);
+        if (!warnings.isEmpty()) return null;
         return jdbc.query("SELECT TOP 1 RequestId FROM dbo.AccessRequests WHERE UserId = ? AND RoomId = ? "
-                        + "AND StartTime = ? AND EndTime = ? ORDER BY RequestId DESC",
+                        + "AND StartTime = ? AND EndTime = ? AND Status = 'Created' ORDER BY RequestId DESC",
                 (rs, n) -> rs.getInt(1), userId, roomId, start, end).stream().findFirst().orElse(null);
     }
 
@@ -59,7 +63,19 @@ public class RequestRepository extends BaseRepository {
 
     public List<AccessRequest> findDueForCompletion(LocalDateTime now) {
         return jdbc.query("SELECT * FROM dbo.AccessRequests WHERE Status IN ('Approved','ConfirmedLocally') "
-                + "AND EndTime < ?", MAPPER, now);
+                + "AND EndTime <= ?", MAPPER, now);
+    }
+
+    public Map<String, Long> countByStatus() {
+        Map<String, Long> result = new LinkedHashMap<>();
+        for (String status : List.of(Const.CREATED, Const.APPROVED, Const.REJECTED,
+                Const.CANCELED, Const.EXPIRED, Const.COMPLETED, Const.CONFIRMED)) {
+            result.put(status, 0L);
+        }
+        jdbc.query("SELECT Status, COUNT_BIG(*) AS Cnt FROM dbo.AccessRequests GROUP BY Status", rs -> {
+            result.put(rs.getString("Status"), rs.getLong("Cnt"));
+        });
+        return result;
     }
 
     public Optional<Integer> findActiveApproved(Integer userId, Integer roomId) {

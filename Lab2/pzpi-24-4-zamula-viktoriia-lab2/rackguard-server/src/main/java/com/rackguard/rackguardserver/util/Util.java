@@ -56,7 +56,7 @@ public final class Util {
         return HexFormat.of().formatHex(b);
     }
 
-    public static LocalDateTime nowUtc() { return LocalDateTime.now(ZoneOffset.UTC); }
+    public static LocalDateTime nowUtc(Clock clock) { return LocalDateTime.ofInstant(Instant.now(clock), ZoneOffset.UTC); }
 
     public static LocalDateTime toUtc(OffsetDateTime t) {
         return t.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();

@@ -18,6 +18,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -44,16 +45,18 @@ public class LlmService {
     private final PrefsService prefs;
     private final MessageSource messages;
     private final DataStore store;
+    private final Clock clock;
     private final String apiKey, model, baseUrl, pseudonymSecret;
 
     public LlmService(EventRepository events, AnalyticsService analytics, PrefsService prefs, MessageSource messages,
-                      DataStore store, @Value("${app.llm.api-key}") String apiKey, @Value("${app.llm.model}") String model,
+                      DataStore store, Clock clock, @Value("${app.llm.api-key}") String apiKey, @Value("${app.llm.model}") String model,
                       @Value("${app.llm.base-url}") String baseUrl, @Value("${app.pseudonym-secret}") String pseudonymSecret) {
         this.events = events;
         this.analytics = analytics;
         this.prefs = prefs;
         this.messages = messages;
         this.store = store;
+        this.clock = clock;
         this.apiKey = apiKey;
         this.model = model;
         this.baseUrl = baseUrl;
@@ -72,7 +75,7 @@ public class LlmService {
         if (all.isEmpty() || ("EXPLAIN".equals(kind) && anomalies.isEmpty())) {
             String text = messages.getMessage("llm.noFacts", null, LocaleContextHolder.getLocale());
             log(adminId, kind, "(no facts)", text);
-            return new Result(kind, text, Util.nowUtc());
+            return new Result(kind, text, Util.nowUtc(clock));
         }
         String task = "EXPLAIN".equals(kind) ? "Explain each anomaly below using only the facts."
                 : "Write a summary: number of visits, anomalies, notable changes.";
@@ -80,7 +83,7 @@ public class LlmService {
         String language = "uk".equals(prefs.get(adminId).language()) ? "Ukrainian" : "English";
         String answer = ask(SYSTEM.formatted(language), prompt);
         log(adminId, kind, prompt, answer);
-        return new Result(kind, answer, Util.nowUtc());
+        return new Result(kind, answer, Util.nowUtc(clock));
     }
 
     private String facts(LocalDateTime from, LocalDateTime to, List<DoorEvent> all, List<DoorEvent> anomalies) {
@@ -129,6 +132,6 @@ public class LlmService {
     }
 
     private void log(Integer adminId, String kind, String prompt, String response) {
-        store.write(d -> d.llmLog.add(new AppData.LlmLog(Util.nowUtc(), adminId, kind, prompt, response)));
+        store.write(d -> d.llmLog.add(new AppData.LlmLog(Util.nowUtc(clock), adminId, kind, prompt, response)));
     }
 }

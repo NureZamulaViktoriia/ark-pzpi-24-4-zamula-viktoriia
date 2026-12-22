@@ -9,7 +9,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -33,7 +32,7 @@ public class IotController {
     @PostMapping("/heartbeat")
     public Map<String, Long> heartbeat(@RequestBody HeartbeatBody b) {
         events.heartbeat(Auth.device().deviceId(), b.firmware());
-        return Map.of("serverEpoch", Instant.now().getEpochSecond());
+        return Map.of("serverEpoch", events.currentEpochSeconds());
     }
 
     @GetMapping("/commands")

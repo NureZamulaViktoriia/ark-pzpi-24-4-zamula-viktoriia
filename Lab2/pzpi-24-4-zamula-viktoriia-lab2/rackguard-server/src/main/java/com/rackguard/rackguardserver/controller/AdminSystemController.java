@@ -1,6 +1,5 @@
 package com.rackguard.rackguardserver.controller;
 
-import com.rackguard.rackguardserver.repository.DbObjectsRepository;
 import com.rackguard.rackguardserver.security.Auth;
 import com.rackguard.rackguardserver.service.*;
 import com.rackguard.rackguardserver.store.AppData;
@@ -9,7 +8,6 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 
@@ -18,26 +16,21 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/admin")
-@Tag(name = "Admin: system, GDPR, DB objects")
+@Tag(name = "Admin: system and GDPR")
 public class AdminSystemController {
     public record CertBody(@NotBlank String kind, @NotBlank String subject, @Min(1) @Max(3650) int validDays) {}
     public record RestoreBody(String confirm) {}
-    public record SimpleEventBody(@NotNull Integer doorId, @NotBlank String eventType) {}
 
-    private static final String ISO = "yyyy-MM-dd'T'HH:mm:ss";
     private final SystemService system;
     private final GdprService gdpr;
     private final EventService events;
     private final PrefsService prefs;
-    private final DbObjectsRepository db;
 
-    public AdminSystemController(SystemService system, GdprService gdpr, EventService events, PrefsService prefs,
-                                 DbObjectsRepository db) {
+    public AdminSystemController(SystemService system, GdprService gdpr, EventService events, PrefsService prefs) {
         this.system = system;
         this.gdpr = gdpr;
         this.events = events;
         this.prefs = prefs;
-        this.db = db;
     }
 
     @GetMapping("/settings") public AppData.Settings settings() { return system.settings(); }
@@ -57,22 +50,17 @@ public class AdminSystemController {
     public EventService.Health health() { return events.health(prefs.get(Auth.userId())); }
 
     @GetMapping("/audit")
-    public List<AppData.Audit> audit(@RequestParam @DateTimeFormat(pattern = ISO) LocalDateTime from,
-                                     @RequestParam @DateTimeFormat(pattern = ISO) LocalDateTime to) {
-        return system.audit(from, to);
+    public SystemService.AuditPage audit(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
+            @RequestParam(required = false) Integer actorId,
+            @RequestParam(required = false) String action,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(required = false) Integer size) {
+        return system.audit(from, to, actorId, action, page, size);
     }
 
     @GetMapping("/gdpr/requests") public List<AppData.GdprRequest> gdprRequests() { return gdpr.listAll(); }
     @PostMapping("/gdpr/requests/{id}/execute")
     public AppData.GdprRequest execute(@PathVariable Integer id) { return gdpr.execute(Auth.userId(), id); }
-
-    @GetMapping("/db/functions/approved-by-room") public int approved(@RequestParam String room) { return db.totalApprovedByRoom(room); }
-    @GetMapping("/db/functions/active-users") public int activeUsers(@RequestParam String role) { return db.activeUsersByRole(role); }
-    @GetMapping("/db/functions/events-after-average") public List<DbObjectsRepository.EventBrief> afterAverage() { return db.eventsAfterAverageTime(); }
-    @PostMapping("/db/procedures/categorize-events/{doorId}") public List<String> categorize(@PathVariable Integer doorId) { return db.categorizeEvents(doorId); }
-    @PostMapping("/db/procedures/safe-insert-event")
-    public List<String> safeInsert(@Valid @RequestBody SimpleEventBody b) { return db.safeInsertEvent(b.doorId(), b.eventType()); }
-    @GetMapping("/db/cursors/every-second-event/{doorId}") public List<String> everySecond(@PathVariable Integer doorId) { return db.fetchEverySecondEvent(doorId); }
-    @DeleteMapping("/db/cursors/rejected-requests")
-    public List<String> deleteRejected(@RequestParam Integer roomId, @RequestParam int k) { return db.deleteRejectedCursor(roomId, k); }
 }

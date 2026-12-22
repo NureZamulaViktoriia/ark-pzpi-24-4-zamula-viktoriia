@@ -34,7 +34,17 @@ public class UserService {
                 store.read(d -> d.archived.contains("USER:" + u.userId())));
     }
 
-    public List<View> list() { return users.findAll().stream().map(this::view).toList(); }
+    public List<View> list() { return list(null, null, null); }
+
+    public List<View> list(String role, Boolean active, String query) {
+        String q = query == null || query.isBlank() ? null : query.trim().toLowerCase();
+        return users.findAll().stream()
+                .filter(u -> role == null || role.isBlank() || role.equalsIgnoreCase(u.role()))
+                .filter(u -> active == null || u.isActive() == active)
+                .filter(u -> q == null || u.name().toLowerCase().contains(q) || u.email().toLowerCase().contains(q))
+                .map(this::view)
+                .toList();
+    }
 
     public View get(Integer id) { return view(require(id)); }
 
@@ -60,12 +70,14 @@ public class UserService {
         return get(id);
     }
 
-    private boolean isLastAdmin(User u) { return Const.ADMIN.equals(u.role()) && users.countActiveByRole(Const.ADMIN) <= 1; }
+    private boolean isLastActiveAdmin(User u) {
+        return u.isActive() && Const.ADMIN.equals(u.role()) && users.countActiveByRole(Const.ADMIN) <= 1;
+    }
 
     public View changeRole(Integer id, String role, Integer actorId) {
         if (!Set.of(Const.ADMIN, Const.VISITOR).contains(role)) throw ApiException.bad("user.invalidRole");
         User u = require(id);
-        if (!role.equals(u.role()) && isLastAdmin(u)) throw ApiException.conflict("user.lastAdmin");
+        if (!role.equals(u.role()) && isLastActiveAdmin(u)) throw ApiException.conflict("user.lastAdmin");
         users.updateRole(id, role);
         store.audit(actorId, "ROLE_CHANGE", "user:" + id + " " + u.role() + "->" + role);
         return get(id);
@@ -73,7 +85,7 @@ public class UserService {
 
     public View setActive(Integer id, boolean active, Integer actorId) {
         User u = require(id);
-        if (!active && isLastAdmin(u)) throw ApiException.conflict("user.lastAdmin");
+        if (!active && isLastActiveAdmin(u)) throw ApiException.conflict("user.lastAdmin");
         users.toggleStatus(id, active);
         store.audit(actorId, active ? "USER_UNBLOCK" : "USER_BLOCK", "user:" + id);
         return get(id);
@@ -87,7 +99,10 @@ public class UserService {
     }
 
     public void delete(Integer id, Integer actorId) {
-        require(id);
+        User u = require(id);
+        if (isLastActiveAdmin(u) || (Const.ADMIN.equals(u.role()) && users.countByRole(Const.ADMIN) <= 1)) {
+            throw ApiException.conflict("user.lastAdmin");
+        }
         users.delete(id);
         store.audit(actorId, "USER_DELETE", "user:" + id);
     }

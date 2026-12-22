@@ -13,6 +13,7 @@ import com.rackguard.rackguardserver.util.Const;
 import com.rackguard.rackguardserver.util.Util;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.util.*;
 
 @Service
@@ -22,26 +23,28 @@ public class GdprService {
     private final RequestRepository requests;
     private final EventRepository events;
     private final PrefsService prefs;
+    private final Clock clock;
 
     public GdprService(DataStore store, UserRepository users, RequestRepository requests, EventRepository events,
-                       PrefsService prefs) {
+                       PrefsService prefs, Clock clock) {
         this.store = store;
         this.users = users;
         this.requests = requests;
         this.events = events;
         this.prefs = prefs;
+        this.clock = clock;
     }
 
 
     public AppData.Consent grant(Integer userId, String policyVersion) {
-        AppData.Consent c = new AppData.Consent(userId, policyVersion, Util.nowUtc(), null);
+        AppData.Consent c = new AppData.Consent(userId, policyVersion, Util.nowUtc(clock), null);
         store.write(d -> d.consents.add(c));
         return c;
     }
 
     public void revoke(Integer userId) {
         store.write(d -> d.consents.replaceAll(c -> c.userId().equals(userId) && c.revokedAt() == null
-                ? new AppData.Consent(c.userId(), c.policyVersion(), c.grantedAt(), Util.nowUtc()) : c));
+                ? new AppData.Consent(c.userId(), c.policyVersion(), c.grantedAt(), Util.nowUtc(clock)) : c));
     }
 
 
@@ -50,7 +53,7 @@ public class GdprService {
         if (!Set.of("EXPORT", "DELETE").contains(t)) throw ApiException.bad("settings.invalid");
         return store.update(d -> {
             int id = d.gdpr.stream().mapToInt(GdprRequest::requestId).max().orElse(0) + 1;
-            GdprRequest r = new GdprRequest(id, userId, t, "PENDING", Util.nowUtc(), null);
+            GdprRequest r = new GdprRequest(id, userId, t, "PENDING", Util.nowUtc(clock), null);
             d.gdpr.add(r);
             return r;
         });

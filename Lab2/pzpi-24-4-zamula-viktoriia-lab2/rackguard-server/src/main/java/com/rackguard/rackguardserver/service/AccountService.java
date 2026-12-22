@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -28,29 +29,32 @@ public class AccountService {
     private final PrefsService prefs;
     private final UserService userService;
     private final DataStore store;
+    private final Clock clock;
 
     public AccountService(UserRepository users, PasswordEncoder encoder, JwtService jwt, PrefsService prefs,
-                          UserService userService, DataStore store) {
+                          UserService userService, DataStore store, Clock clock) {
         this.users = users;
         this.encoder = encoder;
         this.jwt = jwt;
         this.prefs = prefs;
         this.userService = userService;
         this.store = store;
+        this.clock = clock;
     }
 
     public LoginResult login(String email, String password) {
         String key = email.toLowerCase();
+        Instant now = Instant.now(clock);
         Attempt a = attempts.get(key);
-        if (a != null && a.lockedUntil() != null && a.lockedUntil().isAfter(Instant.now())) {
-            long minutes = Duration.between(Instant.now(), a.lockedUntil()).toMinutes() + 1;
+        if (a != null && a.lockedUntil() != null && a.lockedUntil().isAfter(now)) {
+            long minutes = Duration.between(now, a.lockedUntil()).toMinutes() + 1;
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "auth.locked", minutes);
         }
         User u = users.findByEmail(email).orElse(null);
         if (u == null || !encoder.matches(password, u.passwordHash())) {
             attempts.merge(key, new Attempt(1, null), (old, n) -> {
                 int failures = old.lockedUntil() != null ? 1 : old.failures() + 1;
-                return new Attempt(failures, failures >= 5 ? Instant.now().plus(Duration.ofMinutes(15)) : null);
+                return new Attempt(failures, failures >= 5 ? now.plus(Duration.ofMinutes(15)) : null);
             });
             throw new ApiException(HttpStatus.UNAUTHORIZED, "auth.invalid");
         }
