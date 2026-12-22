@@ -1,0 +1,266 @@
+﻿Харківський національний університет радіоелектроніки
+Факультет комп’ютерних наук
+Катедра програмної інженерії
+
+
+
+
+
+ЗВІТ
+до лабораторної роботи № 3
+з дисципліни «Аналіз та рефакторинґ коду»
+на тему: «Розробка бізнес-логіки та функцій адміністрування серверної частини програмної системи»
+
+
+
+
+
+
+Виконала							Перевірив
+ст. гр. ПЗПІ-24-4						ст. викладач катедри ПІ
+Замула Вікторія Вадимівна 				Дашенков Дмитро Сергійович
+
+
+
+
+
+
+Харків 2026
+
+1 ЗАВДАННЯ
+     Метою роботи є ознайомитися з процесом розробки бізнес логіки та функцій адміністрування серверної частини програмної системи, отримати практичні навички реалізації бізнес логіки, функцій адміністрування, створення UML-діаграм діяльності та взаємодії, а також перевірки (тестування) роботи серверної частини.
+     
+
+2 ОПИС ВИКОНАНОЇ РОБОТИ
+     2.1 Опис інженерних рішень
+     Серверна частина RackGuard побудована на Java 21, Spring Boot 3.4.5, Spring Security та JdbcTemplate без ORM. Код поділено на шари контролерів (controller), сервісів (service), репозиторіїв (repository), записів record (model), безпеки (security), обробки винятків (exception) та локального JSON-сховища налаштувань і аудиту (store). Контролери приймають HTTP-запити і передають їх сервісам, які використовують єдиний Clock (Clock.systemUTC()) замість прямих викликів системного часу. Чисті обчислення винесені у класи AnalyticsMath та AnomalyDetector без доступу до БД.
+     Взаємодія з базою даних реалізована через шар репозиторіїв з використанням JdbcTemplate. У розділі Б.1 додатка Б наведено фрагмент з RequestRepository.java, який демонструє виклик збереженої процедури sp_InsertAccessRequest із перевіркою SQLWarning та виконання SELECT-запиту для виявлення перетину часових вікон. 
+     Бізнес-правила заявок зосереджені в RequestService. Метод create (POST /api/requests) перевіряє активність приміщення, інтервал часу (початок не в минулому, тривалість не більша за maxVisitHours, за замовчуванням 8 год, BR-2) та відсутність перетину з активними заявками користувача (BR-3), після чого викликає sp_InsertAccessRequest; тригер trg_PreventWeekendRequests блокує вихідні дні помилкою SQL 50000. У розділі Б.2 додатка Б наведено фрагмент з RequestService.java, який демонструє перевірку правил створення заявки та передачу керування репозиторію.
+     Адміністратор погоджує (POST /api/admin/requests/{id}/approve) або відхиляє (/reject) заявку без права схвалювати власну (BR-4); погодження створює дозвіл у статусі Approved (BR-1) і запускає тригер trg_AuditRequestStatus, а відхилення вимагає причину (BR-5, код request.reasonRequired). Скасування дозволу (BR-11) у cancelPermission діє негайно з анулюванням команд; планувальник closeRequests щохвилини переводить прострочені заявки у Expired і завершені у Completed (BR-12, MF-6). Підтвердження на місці (MF-7, BR-6) перевіряє підписаний QR-код дверей у confirm, а метод verifyAccessRight детерміновано перевіряє активність користувача, статус ConfirmedLocally, сесію та межі вікна без участі ШІ (MF-8) перед видачею підписаної команди з nonce і TTL (BR-7).
+     Події дверей (EventService.ingest) дедуплікуються за deviceId:eventKey, зберігаються в UTC і перевіряються чистим класом AnomalyDetector за BR-13: відкриття без авторизації за 15 с, відкриття поза вікном, двері відчинені понад 60 с, датчик втручання (тригер trg_AppendRoomWarningOnTamper) та температура вище temperatureThresholdC. У розділі Б.4 додатка Б наведено фрагмент з AnomalyDetector.java, який демонструє класифікацію розбіжностей без звернення до БД.
+     Математичну обробку виконує чистий клас AnalyticsMath для маршрутів GET /api/admin/analytics/visits, /stats і /dashboard (MF-13…MF-15). Тривалість візиту (вхід: Visit(firstIn, lastOut) за lastOut ≥ firstIn; результат: секунди) обчислюється як dᵢ = lastOutᵢ − firstInᵢ. Агрегація aggregateVisits групує візити за (periodStart, roomId, userId) для DAY, WEEK (понеділок) або MONTH (1-ше число) і знаходить кількість N та суму T = ∑ dᵢ. У computeStats для відсортованих тривалостей d₁ ≤ … ≤ dₙ обчислюються середнє μ = (1 / n) × ∑ dᵢ, медіана d_(k+1) або (d_k + d_(k+1)) / 2, 95-й перцентиль найближчого рангу d_r при r = ⌈0,95 × n⌉ − 1, три пікові години за частотою firstIn.getHour() і частка відхилених заявок R = N_rejected / N_total. Для температури додатково обчислюються ковзне середнє за вікном k = 3 (MAᵢ = (1 / m) × ∑ tⱼ) та відхилення від середнього Δᵢ = tᵢ − μ_t із підсумком TemperatureSummary. У розділі Б.3 додатка Б наведено фрагмент з AnalyticsMath.java, який демонструє обчислення медіани, 95-го перцентиля, пікових годин і частки відхилених заявок.
+     Усі маршрути /api/admin/** захищені роллю ADMIN у SecurityConfig. AdminCatalogController і UserService забезпечують фільтрований список користувачів (GET /api/admin/users?role=&active=&query=), створення з хешуванням BCrypt, блокування й розблокування (sp_ToggleUserStatus), зміну ролі, видалення та сервісний захист від втрати останнього Адміністратора (isLastActiveAdmin і countByRole, узгоджено з trg_PreventLastAdminDelete). У розділі Б.5 додатка Б наведено фрагмент з AdminCatalogController.java для прийому запитів керування користувачами, а у розділі Б.6 наведено фрагмент з UserService.java із перевіркою останнього Адміністратора та записом аудиту.
+     Системні параметри (maxVisitHours, commandTtlSeconds, temperatureThresholdC, retentionMonths) змінюються через GET/PUT /api/admin/settings у AdminSystemController і SystemService та одразу застосовуються в бізнес-логіці. Моніторинг активності у GET /api/admin/health повертає стан API, БД і пристроїв, лічильники заявок за 7 статусами, кількість подій і розбіжностей та 10 останніх подій. Доступ до логів реалізовано через GET /api/admin/events (фільтри й пагінація page/size) та GET /api/admin/audit (фільтри from, to, actorId, action і пагінація AuditPage); усі дії адміністратора дописуються в DataStore.audit (BR-17). У розділі Б.7 додатка Б наведено фрагмент з AdminSystemController.java з маршрутами параметрів, резервних копій, моніторингу й аудиту.
+     Резервне копіювання БД на запит (POST /api/admin/backups) і список копій (GET /api/admin/backups) виконує SystemService.createBackup через команду BACKUP DATABASE ... WITH INIT, CHECKSUM у JdbcTemplate зі збереженням останніх 7 копій (MF-20). У розділі Б.8 додатка Б наведено фрагмент з SystemService.java, який демонструє створення резервної копії та очищення застарілих файлів.
+     GlobalExceptionHandler (@RestControllerAdvice) перетворює всі винятки на єдиний формат ApiError { code, message, timestamp } (MF-47) без персональних даних у логах: ApiException повертає відповідний HTTP-статус, коди SQL Server 50000, 547, 2601 і 2627 мапляться на 409 Conflict, а помилки валідації й типів параметрів на 400 Bad Request. Повідомлення локалізуються українською та англійською за заголовком Accept-Language (MF-39) через messages.properties та відновлений у UTF-8 messages_uk.properties (43 ключі).
+     2.2 Графічні ілюстрації
+     На рисунку 1 показано переходи між Відвідувачем, Адміністратором, Сервером і БД від подання заявки до закриття візиту. Розгалуження відображають перевірки BR-2 і BR-3, тригер вихідних, рішення адміністратора, перевірку права доступу MF-8 та фіксацію розбіжностей BR-13.
+
+Рисунок 1 – Діаграма діяльності основного бізнес-процесу контролю доступу
+     На рисунку 2 показано обмін викликами між VisitorController, AdminRequestController, RequestService, RequestRepository, БД та GlobalExceptionHandler. Гілки alt ілюструють повернення HTTP 409 при перетині часових вікон BR-3 і при спрацюванні тригера trg_PreventWeekendRequests.
+
+Рисунок 2 – Діаграма послідовності створення та погодження заявки на доступ
+     
+     
+     
+
+3 ВИСНОВКИ
+     У результаті виконання лабораторної роботи було розглянуто процес розробки бізнес логіки та функцій адміністрування серверної частини програмної системи, було отримано практичні навички реалізації бізнес логіки, функцій адміністрування, створення UML-діаграм діяльності та взаємодії, а також перевірки (тестування) роботи серверної частини.
+
+     
+
+ДОДАТОК А
+Відеозапис
+     Відеозапис захисту лабораторної роботи: https://youtu.be/4YTZjV9plWM
+     Хронологічний опис відеозапису:
+     00:00 – Вступ та огляд інженерних рішень.
+     03:55 – Огляд діаграм.
+     05:08 – Демонстрація роботи бізнес-логіки.
+     14:25 – Демонстрація роботи функцій адміністрування.
+
+     ДОДАТОК Б
+     Програмний код
+     GitHub репозиторій: https://github.com/NureZamulaViktoriia/ark-pzpi-24-4-zamula-viktoriia/tree/main/Lab3
+     Б.1 ВЗАЄМОДІЯ З БАЗОЮ ДАНИХ У REQUESTREPOSITORY.JAVA
+1     public Integer insertViaProc(Integer userId, Integer roomId, String purpose, LocalDateTime start, LocalDateTime end) {
+2         List<String> warnings = callProc("{call dbo.sp_InsertAccessRequest(?, ?, ?, ?, ?)}", userId, roomId, purpose, start, end);
+3         if (!warnings.isEmpty()) return null;
+4         return jdbc.query("SELECT TOP 1 RequestId FROM dbo.AccessRequests WHERE UserId = ? AND RoomId = ? "
+5                         + "AND StartTime = ? AND EndTime = ? AND Status = 'Created' ORDER BY RequestId DESC",
+6                 (rs, n) -> rs.getInt(1), userId, roomId, start, end).stream().findFirst().orElse(null);
+7     }
+8 
+9     public List<AccessRequest> findOverlapping(Integer userId, LocalDateTime start, LocalDateTime end) {
+10         return jdbc.query("SELECT * FROM dbo.AccessRequests WHERE UserId = ? AND Status IN " + LIVE
+11                 + " AND StartTime < ? AND EndTime > ?", MAPPER, userId, end, start);
+12     }
+13 
+     Б.2 ПЕРЕВІРКА ПРАВИЛ СТВОРЕННЯ ЗАЯВКИ У REQUESTSERVICE.JAVA
+1     public View create(Integer userId, Integer roomId, String purpose, OffsetDateTime startAt, OffsetDateTime endAt) {
+2         catalog.requireActiveRoom(roomId);
+3         LocalDateTime now = Util.nowUtc(clock);
+4         LocalDateTime start = Util.toUtc(startAt), end = Util.toUtc(endAt);
+5         int maxHours = settings().maxVisitHours();
+6         if (!end.isAfter(start)) throw ApiException.bad("request.invalidWindow");
+7         if (start.isBefore(now)) throw ApiException.bad("request.past");
+8         if (Duration.between(start, end).compareTo(Duration.ofHours(maxHours)) > 0) {
+9             throw ApiException.bad("request.tooLong", maxHours);
+10         }
+11         if (!requests.findOverlapping(userId, start, end).isEmpty()) throw ApiException.conflict("request.overlap");
+12         Integer id = requests.insertViaProc(userId, roomId, purpose, start, end);
+13         if (id == null) throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "error.internal");
+14         return view(require(id), prefs.get(userId));
+15     }
+     Б.3 МАТЕМАТИЧНІ МЕТОДИ СТАТИСТИКИ У ANALYTICSMATH.JAVA
+1     public static double median(double[] sorted) {
+2         if (sorted.length == 0) return 0.0;
+3         int mid = sorted.length / 2;
+4         return sorted.length % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2.0;
+5     }
+6 
+7     public static double nearestRankPercentile(double[] sorted, double percentile) {
+8         if (sorted.length == 0) return 0.0;
+9         int index = (int) Math.ceil((percentile / 100.0) * sorted.length) - 1;
+10         return sorted[Math.max(0, Math.min(index, sorted.length - 1))];
+11     }
+12 
+13     public static List<Integer> peakHours(List<Visit> visits, int limit) {
+14         return visits.stream()
+15                 .collect(Collectors.groupingBy(v -> v.firstIn().getHour(), Collectors.counting()))
+16                 .entrySet().stream()
+17                 .sorted(Map.Entry.<Integer, Long>comparingByValue().reversed()
+18                         .thenComparing(Map.Entry.comparingByKey()))
+19                 .limit(limit)
+20                 .map(Map.Entry::getKey)
+21                 .toList();
+22     }
+23 
+24     public static double rejectedShare(List<AccessRequest> requests) {
+25         if (requests.isEmpty()) return 0.0;
+26         long rejected = requests.stream().filter(r -> Const.REJECTED.equals(r.status())).count();
+27         return (double) rejected / requests.size();
+28     }
+     Б.4 ВИЯВЛЕННЯ РОЗБІЖНОСТЕЙ BR-13 У ANOMALYDETECTOR.JAVA
+1             case Const.OPENED -> {
+2                 if (lastAuthorization.isEmpty()) {
+3                     anomaly = true;
+4                     note = "ANOMALY:OPEN_WITHOUT_COMMAND";
+5                 } else {
+6                     userId = lastAuthorization.get().userId();
+7                     requestId = lastAuthorization.get().requestId();
+8                     boolean outside = linkedRequest
+9                             .map(r -> eventTime.isBefore(r.startTime()) || eventTime.isAfter(r.endTime()))
+10                             .orElse(false);
+11                     if (outside) {
+12                         anomaly = true;
+13                         note = "ANOMALY:OUTSIDE_WINDOW";
+14                     }
+15                 }
+16             }
+17             case Const.CLOSED -> {
+18                 if (lastOpened.isPresent()) {
+19                     userId = lastOpened.get().userId();
+20                     requestId = lastOpened.get().requestId();
+21                     long seconds = Duration.between(lastOpened.get().eventTime(), eventTime).getSeconds();
+22                     if (seconds > Const.OPEN_TOO_LONG_SECONDS) {
+23                         anomaly = true;
+24                         note = "ANOMALY:OPEN_TOO_LONG:" + seconds + "s";
+25                     }
+26                 }
+27             }
+28             case Const.TAMPER -> {
+29                 anomaly = true;
+30                 note = "ANOMALY:TAMPER";
+     Б.5 КОНТРОЛЕР АДМІНІСТРУВАННЯ КОРИСТУВАЧІВ У ADMINCATALOGCONTROLLER.JAVA
+1     @GetMapping("/users")
+2     public List<UserService.View> users(@RequestParam(required = false) String role,
+3                                         @RequestParam(required = false) Boolean active,
+4                                         @RequestParam(required = false) String query) {
+5         return users.list(role, active, query);
+6     }
+7     @GetMapping("/users/{id}") public UserService.View user(@PathVariable Integer id) { return users.get(id); }
+8 
+9     @PostMapping("/users")
+10     public UserService.View createUser(@Valid @RequestBody UserBody b) {
+11         return users.create(b.name(), b.email(), b.role(), b.language(), b.password(), b.rfidUid(), Auth.userId());
+12     }
+13 
+14     @PutMapping("/users/{id}")
+15     public UserService.View updateUser(@PathVariable Integer id, @Valid @RequestBody UserUpdateBody b) {
+16         return users.update(id, b.name(), b.email(), b.rfidUid(), Auth.userId());
+17     }
+18 
+19     @PutMapping("/users/{id}/role")
+20     public UserService.View role(@PathVariable Integer id, @Valid @RequestBody RoleBody b) { return users.changeRole(id, b.role(), Auth.userId()); }
+21 
+22     @PutMapping("/users/{id}/status")
+23     public UserService.View status(@PathVariable Integer id, @RequestBody ActiveBody b) { return users.setActive(id, b.active(), Auth.userId()); }
+24 
+25     @PostMapping("/users/{id}/archive")
+26     public UserService.View archive(@PathVariable Integer id) { return users.archive(id, Auth.userId()); }
+27 
+28     @DeleteMapping("/users/{id}")
+29     public void deleteUser(@PathVariable Integer id) { users.delete(id, Auth.userId()); }
+     Б.6 ЗАХИСТ ОСТАННЬОГО АДМІНІСТРАТОРА У USERSERVICE.JAVA
+1     public View setActive(Integer id, boolean active, Integer actorId) {
+2         User u = require(id);
+3         if (!active && isLastActiveAdmin(u)) throw ApiException.conflict("user.lastAdmin");
+4         users.toggleStatus(id, active);
+5         store.audit(actorId, active ? "USER_UNBLOCK" : "USER_BLOCK", "user:" + id);
+6         return get(id);
+7     }
+8 
+9     public View archive(Integer id, Integer actorId) {
+10         setActive(id, false, actorId);
+11         store.write(d -> d.archived.add("USER:" + id));
+12         store.audit(actorId, "USER_ARCHIVE", "user:" + id);
+13         return get(id);
+14     }
+15 
+16     public void delete(Integer id, Integer actorId) {
+17         User u = require(id);
+18         if (isLastActiveAdmin(u) || (Const.ADMIN.equals(u.role()) && users.countByRole(Const.ADMIN) <= 1)) {
+19             throw ApiException.conflict("user.lastAdmin");
+20         }
+21         users.delete(id);
+22         store.audit(actorId, "USER_DELETE", "user:" + id);
+23     }
+     Б.7 КОНТРОЛЕР СИСТЕМНИХ ПАРАМЕТРІВ, МОНІТОРИНГУ Й АУДИТУ У ADMINSYSTEMCONTROLLER.JAVA
+1     @GetMapping("/settings") public AppData.Settings settings() { return system.settings(); }
+2     @PutMapping("/settings") public AppData.Settings settings(@RequestBody AppData.Settings s) { return system.updateSettings(s, Auth.userId()); }
+3 
+4     @GetMapping("/backups") public List<AppData.Backup> backups() { return system.backups(); }
+5     @PostMapping("/backups") public AppData.Backup backup() { return system.createBackup("MANUAL", Auth.userId()); }
+6     @PostMapping("/backups/{id}/restore")
+7     public void restore(@PathVariable Integer id, @RequestBody RestoreBody b) { system.restore(id, b.confirm(), Auth.userId()); }
+8 
+9     @GetMapping("/certificates") public List<SystemService.CertView> certs() { return system.certificates(); }
+10     @PostMapping("/certificates")
+11     public AppData.Cert issue(@Valid @RequestBody CertBody b) { return system.issueCertificate(b.kind(), b.subject(), b.validDays(), Auth.userId()); }
+12     @PostMapping("/certificates/{id}/revoke") public void revoke(@PathVariable Integer id) { system.revokeCertificate(id, Auth.userId()); }
+13 
+14     @GetMapping("/health")
+15     public EventService.Health health() { return events.health(prefs.get(Auth.userId())); }
+16 
+17     @GetMapping("/audit")
+18     public SystemService.AuditPage audit(
+19             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+20             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
+21             @RequestParam(required = false) Integer actorId,
+22             @RequestParam(required = false) String action,
+23             @RequestParam(defaultValue = "0") int page,
+24             @RequestParam(required = false) Integer size) {
+25         return system.audit(from, to, actorId, action, page, size);
+26     }
+     Б.8 РЕЗЕРВНЕ КОПІЮВАННЯ БД У SYSTEMSERVICE.JAVA
+1     public synchronized AppData.Backup createBackup(String trigger, Integer actorId) {
+2         LocalDateTime now = Util.nowUtc(clock);
+3         try { Files.createDirectories(Path.of(backupDir)); } catch (IOException ignored) { /* best effort */ }
+4         String file = database + "_" + now.format(STAMP) + ".bak";
+5         String path = Path.of(backupDir, file).toString();
+6         jdbc.execute("BACKUP DATABASE [" + database + "] TO DISK = N'" + path.replace("'", "''") + "' WITH INIT, CHECKSUM");
+7         AppData.Backup b = store.update(d -> {
+8             int id = d.backups.stream().mapToInt(AppData.Backup::backupId).max().orElse(0) + 1;
+9             AppData.Backup rec = new AppData.Backup(id, file, path, Util.nowUtc(clock));
+10             d.backups.add(rec);
+11             return rec;
+12         });
+13         store.audit(actorId, "BACKUP_CREATE", "backup:" + b.backupId() + " " + trigger);
+14         for (AppData.Backup old : backups().stream().skip(keep).toList()) {
+15             try { Files.deleteIfExists(Path.of(old.path())); } catch (IOException ignored) { /* best effort */ }
+16             store.write(d -> d.backups.removeIf(x -> x.backupId().equals(old.backupId())));
+17         }
+18         return b;
+19     }
+     
+     
