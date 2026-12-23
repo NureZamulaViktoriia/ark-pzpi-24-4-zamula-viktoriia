@@ -1,0 +1,153 @@
+{
+  "version": 1,
+  "author": "RackGuard Team",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-devkit-c-v4",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-dht22",
+      "id": "dht1",
+      "top": -150,
+      "left": -150,
+      "attrs": {
+        "temperature": "23.5",
+        "humidity": "45"
+      }
+    },
+    {
+      "type": "wokwi-servo",
+      "id": "latchServo",
+      "top": -40,
+      "left": 210,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "alarmBuzzer",
+      "top": 120,
+      "left": 220,
+      "attrs": {
+        "volume": "0.1"
+      }
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "reedSwitch",
+      "top": 60,
+      "left": -180,
+      "attrs": {
+        "label": "Door Reed"
+      }
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "tamperSwitch",
+      "top": 140,
+      "left": -180,
+      "attrs": {
+        "label": "Tamper"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "exitBtn",
+      "top": 220,
+      "left": -180,
+      "attrs": {
+        "color": "green",
+        "label": "Exit"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "ledGreen",
+      "top": 250,
+      "left": 40,
+      "attrs": {
+        "color": "green",
+        "label": "Unlocked"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "rGreen",
+      "top": 320,
+      "left": 30,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "ledRed",
+      "top": 250,
+      "left": 110,
+      "attrs": {
+        "color": "red",
+        "label": "Alarm"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "rRed",
+      "top": 320,
+      "left": 100,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "ledBlue",
+      "top": 250,
+      "left": 180,
+      "attrs": {
+        "color": "blue",
+        "label": "Online"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "rBlue",
+      "top": 320,
+      "left": 170,
+      "attrs": {
+        "value": "220"
+      }
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "dht1:VCC", "esp:3V3", "red", [ "v0" ] ],
+    [ "dht1:GND", "esp:GND.1", "black", [ "v0" ] ],
+    [ "dht1:SDA", "esp:4", "orange", [ "v0" ] ],
+    [ "latchServo:V+", "esp:5V", "red", [ "h0" ] ],
+    [ "latchServo:GND", "esp:GND.2", "black", [ "h0" ] ],
+    [ "latchServo:PWM", "esp:13", "purple", [ "h0" ] ],
+    [ "alarmBuzzer:1", "esp:GND.2", "black", [ "v0" ] ],
+    [ "alarmBuzzer:2", "esp:14", "yellow", [ "v0" ] ],
+    [ "reedSwitch:1", "esp:GND.1", "black", [ "v0" ] ],
+    [ "reedSwitch:2", "esp:16", "cyan", [ "v0" ] ],
+    [ "tamperSwitch:1", "esp:GND.1", "black", [ "v0" ] ],
+    [ "tamperSwitch:2", "esp:17", "magenta", [ "v0" ] ],
+    [ "exitBtn:2.l", "esp:GND.1", "black", [ "h0" ] ],
+    [ "exitBtn:1.l", "esp:18", "green", [ "h0" ] ],
+    [ "esp:25", "rGreen:1", "green", [ "v0" ] ],
+    [ "rGreen:2", "ledGreen:A", "green", [ "v0" ] ],
+    [ "ledGreen:C", "esp:GND.3", "black", [ "v0" ] ],
+    [ "esp:26", "rRed:1", "red", [ "v0" ] ],
+    [ "rRed:2", "ledRed:A", "red", [ "v0" ] ],
+    [ "ledRed:C", "esp:GND.3", "black", [ "v0" ] ],
+    [ "esp:27", "rBlue:1", "blue", [ "v0" ] ],
+    [ "rBlue:2", "ledBlue:A", "blue", [ "v0" ] ],
+    [ "ledBlue:C", "esp:GND.3", "black", [ "v0" ] ]
+  ],
+  "dependencies": {}
+}
