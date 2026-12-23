@@ -1,0 +1,165 @@
+﻿Харківський національний університет радіоелектроніки
+Факультет комп’ютерних наук
+Катедра програмної інженерії
+
+
+
+
+
+ЗВІТ
+до лабораторної роботи № 4
+з дисципліни «Аналіз та рефакторинґ коду»
+на тему: «Розробка ІоТ клієнта»
+
+
+
+
+
+
+Виконала							Перевірив
+ст. гр. ПЗПІ-24-4						ст. викладач катедри ПІ
+Замула Вікторія Вадимівна 				Дашенков Дмитро Сергійович
+
+
+
+
+
+
+Харків 2026
+
+1 ЗАВДАННЯ
+     Метою роботи є отримати практичні навички з розробки IoT клієнта, включаючи проектування його архітектури, бізнес логіки, налаштувань, та інтеграцію із серверною частиною, навчитися використовувати UML для створення діаграм прецедентів та діяльності, а також перевіряти функціональність IoT клієнта через тестування та інтеграцію.
+     
+     
+
+2 ОПИС ВИКОНАНОЇ РОБОТИ
+     2.1 Опис інженерних рішень
+     Програмне забезпечення дверного контролера RackGuard розроблено для мікроконтролера ESP32 мовою C++ (Arduino framework) і розміщено у директорії rackguard_iot. Код поділено на вісім модулів із розділенням відповідальностей: TelemetryMath.h/.cpp містить чисті математичні функції без звернення до периферії й мережі, DoorStateMachine.h/.cpp реалізує скінченний автомат станів дверей (LOCKED, UNLOCKED_AUTHORIZED, DOOR_OPEN, ALARM), DeviceConfig.h/.cpp керує налаштуваннями в енергонезалежній пам'яті NVS, CryptoAuth.h/.cpp обчислює підписи HMAC-SHA256, хеші SHA-256 і веде кеш використаних nonce, EventBuffer.h/.cpp буферизує до 64 подій у кільцевій черзі FIFO при втраті зв'язку, HardwareIO.h/.cpp опитує датчики з програмним антибрязкотом 50 мс та керує актуаторами, ApiClient.h/.cpp забезпечує Wi-Fi, NTP і підписаний REST-обмін, а головний файл rackguard_iot.ino координує неблокуючий цикл опитування на базі millis().
+     Апаратна схема в емуляторі Wokwi побудована на платі board-esp32-devkit-c-v4 зі стандартних елементів. Датчик температури й вологості wokwi-dht22 підключено до GPIO 4, сервозасувку wokwi-servo (0° замкнено, 90° відчинено) до GPIO 13, зумер wokwi-buzzer до GPIO 14. Перемикачі геркона дверей та датчика втручання під'єднано до GPIO 16 і GPIO 17 у режимі INPUT_PULLUP, кнопку незалежного виходу зсередини до GPIO 18. Стан пристрою відображають три світлодіоди через резистори 220 Ом: зелений (GPIO 25, двері відчинено або замок розблоковано), червоний (GPIO 26, активна тривога ALARM) і синій (GPIO 27, підтверджений зв'язок із сервером).
+     IoT-клієнт підключається до мережі Wi-Fi (у Wokwi використовується Wokwi-GUEST), синхронізує час UTC через NTP при старті та щогодини, а також коригує зсув за полем serverEpoch із відповіді heartbeat. Обмін із сервером RackGuard виконується поверх HTTP або HTTPS у форматі REST JSON через ApiClient.cpp із підтримкою експоненційної затримки повторів (backoff від 2 с до 30 с) при мережевих помилках. За відсутності зв'язку або несинхронізованого часу пристрій не приймає нові команди й утримує замок зачиненим, тоді як кнопка виходу зсередини розблоковує засувку автономно.
+     Кожен запит до /api/iot/** підписується за правилом серверного фільтра DeviceFilter у SecurityConfig.java: формується канонічний, від якого обчислюється HMAC-SHA256 секретом пристрою. У заголовках передаються X-Device-Id, X-Timestamp і X-Signature. Клієнт взаємодіє з усіма п'ятьма маршрутами IotController.java.
+     Перевірка та виконання серверної команди реалізовано у функції verifyAndExecuteCommand файлу rackguard_iot.ino. У розділі Б.3 додатка Б наведено фрагмент із rackguard_iot.ino, який демонструє перевірку синхронізації часу, унікальності nonce, відповідності doorId, чинності TTL, підпису HMAC-SHA256 і локального BLE-токена перед відкриттям замка.
+     Математична обробка показань датчика температури та часових інтервалів реалізована в модулі TelemetryMath.cpp за допомогою чистих функцій без звернення до апаратних інтерфейсів. У розділі Б.1 додатка Б наведено фрагмент з TelemetryMath.cpp, який демонструє обчислення швидкості зміни температури, перевірку перевищення порога з гістерезисом та контроль тривалості відкриття дверей.
+     Експоненційне ковзне середнє температури (computeEma): на вхід подаються попереднє згладжене значення prevEma, поточний вимір sample (°C), коефіцієнт alpha (обмежується межами 0.05..1.0) та прапорець ініціалізації initialized. На першому кроці повертається sample, далі обчислюється T_ema[k] = alpha · sample + (1 − alpha) · prevEma. Результатом є згладжена температура (°C), очищена від короткочасного шуму DHT22.
+     Швидкість зміни температури (computeTempRateCPerMin): приймає попереднє й поточне згладжені значення (prevTemp, currTemp) та інтервал deltaMs у мілісекундах. За формулою rate = (currTemp − prevTemp) / (deltaMs / 60000) визначається динаміка нагріву або охолодження в °C/хв, яка додається до примітки події Temperature і виводиться в журнал Serial Monitor.
+     Пороговий контроль перегріву з гістерезисом (evaluateTempAlarmHysteresis): вхідними даними є smoothedTemp, поріг thresholdC (за замовчуванням 30.0 °C), ширина гістерезису hysteresisC (2.0 °C) і поточний прапорець currentlyAlarming. Якщо тривога не активна, вона вмикається за умови smoothedTemp > thresholdC; якщо активна, то утримується до зниження температури до smoothedTemp ≤ thresholdC − hysteresisC. Це усуває багаторазові хибні спрацювання на межі порога.
+     Аналіз часових інтервалів дверей, TTL та локальних інцидентів (computeDoorOpenDurationSec, isDoorHeldTooLong, isCommandTtlValid, detectLocalIncidents): тривалість відкритих дверей розраховується через беззнакову різницю openSec = (nowMs − openedAtMs) / 1000, стійку до переповнення millis(). Перевищення openSec > doorHoldMaxSec (60 с, BR-13) генерує подію ReedState з позначкою DOOR_HELD_OPEN, а після закриття подія DoorClosed дозволяє серверу зафіксувати ANOMALY:OPEN_TOO_LONG. Перевірка TTL команди вимагає синхронізованого часу й виконання умови expiresAtEpoch > nowEpoch. Функція detectLocalIncidents детерміновано формує прапорці forcedEntry (двері відчинені без активної авторизації й без кнопки виходу), doorHeldOpen, tamperAlert і tempAlert, переводячи DoorStateMachine у стан ALARM.
+     Керування параметрами пристрою реалізовано у модулі DeviceConfig.cpp із використанням енергонезалежної пам'яті NVS. У розділі Б.2 додатка Б наведено фрагмент з DeviceConfig.cpp, який демонструє валідацію, збереження та застосування оновлених налаштувань IoT-клієнта.
+     Під час старту метод DeviceConfig::load() відкриває простір імен «rackguard» через стандартну бібліотеку Preferences і зчитує 13 параметрів (усі ключі NVS мають довжину до 10 символів): wifiSsid (Wokwi-GUEST), wifiPassword, serverUrl (http://host.wokwi.internal:8080), deviceId (esp32-door-1), deviceSecret, doorId (1), heartbeatIntervalSec (30 с, межі 5..300), tempThresholdC (30.0 °C, межі 10.0..80.0), tempHysteresisC (2.0 °C, межі 0.5..10.0), emaAlpha (0.30, межі 0.05..1.00), doorHoldMaxSec (60 с, межі 5..600), unlockDurationSec (5 с, межі 1..60) і requireBleToken (false). При першому запуску застосовуються значення за замовчуванням.
+     Зміна параметрів під час роботи відбувається через інтерактивний інтерфейс Serial Monitor (115200 бод). Команда CONFIG SHOW виводить поточні значення з маскуванням wifiPassword і deviceSecret, CONFIG SET <key>=<value> перевіряє тип і діапазон через parseStrictFloat, parseStrictUInt16 або parseStrictBool, відхиляє некоректний ввід із повідомленням про помилку й негайно зберігає валідне значення у NVS. Команда CONFIG RESET очищає NVS і відновлює заводські налаштування. Додатково реалізовано сервісні команди STATUS, TOKEN <rawBleToken> для перевірки BR-8 у симуляторі та RFID <tagUid> для тестування маршруту /api/iot/rfid.
+     2.2 Графічні ілюстрації
+     На рисунку 1 відображено взаємодію трьох акторів (Адміністратора, Відвідувача та Сервера RackGuard) із функціями дверного контролера ESP32. Зв'язки <<include>> виділяють обов'язкову валідацію та збереження конфігурації у NVS, перевірку підпису HMAC/TTL/nonce перед відкриттям засувки й математичну фільтрацію показів DHT22. Зв'язки <<extend>> показують додаткові гілки фіксації локальних тривог і буферизації подій при розриві мережі.
+
+Рисунок 1 – UML-діаграма прецедентів IoT-клієнта RackGuard
+
+     На рисунку 2 наведено повний робочий цикл пристрою з розподілом на три доріжки: Апаратний рівень / Датчики, IoT-клієнт ESP32 і Сервер RackGuard. Послідовність охоплює старт із завантаженням NVS та NTP, опитування датчиків і математичну обробку, переходи автомата станів, перевірку команд сервера з відхиленням невалідних запитів і перехід у буферизацію EventBuffer під час офлайн-режиму.
+
+Рисунок 2 – UML-діаграма діяльності IoT-клієнта RackGuard
+     
+     
+
+3 ВИСНОВКИ
+     У результаті виконання лабораторної роботи було отримано практичні навички з розробки IoT клієнта, включаючи проектування його архітектури, бізнес логіки, налаштувань, та інтеграцію із серверною частиною, використано UML для створення діаграм прецедентів та діяльності, а також перевірено функціональність IoT клієнта через тестування та інтеграцію.
+     
+
+ДОДАТОК А
+Відеозапис
+     Відеозапис захисту лабораторної роботи: https://youtu.be/fVEkAozlnpI
+     Хронологічний опис відеозапису:
+00:00 – Вступ та огляд інженерних рішень.
+01:40 – Огляд діаграм.
+02:30 – Демонстрація роботи функціональності IoT-клієнта.
+.
+
+     ДОДАТОК Б
+     Програмний код
+     GitHub репозиторій: https://github.com/NureZamulaViktoriia/ark-pzpi-24-4-zamula-viktoriia/tree/main/Lab4
+     Б.1 МАТЕМАТИЧНА ОБРОБКА ТЕЛЕМЕТРІЇ ТА ІНТЕРВАЛІВ У TELEMETRYMATH.CPP
+1 double computeTempRateCPerMin(double prevTemp, double currTemp, uint32_t deltaMs) {
+2     if (deltaMs == 0 || isnan(prevTemp) || isnan(currTemp)) {
+3         return 0.0;
+4     }
+5     double deltaMin = static_cast<double>(deltaMs) / 60000.0;
+6     return (currTemp - prevTemp) / deltaMin;
+7 }
+8 
+9 bool evaluateTempAlarmHysteresis(double smoothedTemp, double thresholdC,
+10                                  double hysteresisC, bool currentlyAlarming) {
+11     if (isnan(smoothedTemp)) {
+12         return currentlyAlarming;
+13     }
+14     double safeHyst = hysteresisC < 0.0 ? 0.0 : hysteresisC;
+15     if (!currentlyAlarming) {
+16         return smoothedTemp > thresholdC;
+17     }
+18     return smoothedTemp > (thresholdC - safeHyst);
+19 }
+20 
+21 uint32_t computeDoorOpenDurationSec(uint32_t openedAtMs, uint32_t nowMs) {
+22     uint32_t elapsedMs = nowMs - openedAtMs;
+23     return elapsedMs / 1000UL;
+24 }
+25 
+26 bool isDoorHeldTooLong(uint32_t openDurationSec, uint16_t maxHoldSec) {
+27     return openDurationSec > static_cast<uint32_t>(maxHoldSec);
+28 }
+     Б.2 ВАЛІДАЦІЯ ТА ЗБЕРЕЖЕННЯ ПАРАМЕТРІВ У DEVICECONFIG.CPP
+1     } else if (k == "doorHoldMaxSec") {
+2         uint16_t num = 0;
+3         if (!parseStrictUInt16(v, num) || num < 5 || num > 600) {
+4             errorOut = "doorHoldMaxSec must be 5..600";
+5             return false;
+6         }
+7         data_.doorHoldMaxSec = num;
+8     } else if (k == "unlockDurationSec") {
+9         uint16_t num = 0;
+10         if (!parseStrictUInt16(v, num) || num < 1 || num > 60) {
+11             errorOut = "unlockDurationSec must be 1..60";
+12             return false;
+13         }
+14         data_.unlockDurationSec = num;
+15     } else if (k == "requireBleToken") {
+16         bool flag = false;
+17         if (!parseStrictBool(v, flag)) {
+18             errorOut = "requireBleToken must be true/false or 1/0";
+19             return false;
+20         }
+21         data_.requireBleToken = flag;
+22     } else {
+23         errorOut = "unknown parameter: " + k;
+24         return false;
+25     }
+26 
+27     save();
+28     return true;
+29 }
+     Б.3 ПЕРЕВІРКА КОМАНД СЕРВЕРА У RACKGUARD_IOT.INO
+1 bool verifyAndExecuteCommand(const ServerCommand& cmd, uint32_t nowMs) {
+2     const DeviceConfigData& cfg = configMgr.data();
+3     String rejectReason = "";
+4 
+5     if (!net.isTimeSynced()) {
+6         rejectReason = "TIME_UNSYNCED";
+7     } else if (cmd.nonce.length() == 0) {
+8         rejectReason = "EMPTY_NONCE";
+9     } else if (nonceCache.contains(cmd.nonce)) {
+10         rejectReason = "REPLAY_NONCE";
+11     } else if (cmd.deviceId != cfg.deviceId || cmd.doorId != cfg.doorId) {
+12         rejectReason = "DOOR_MISMATCH";
+13     } else if (!TelemetryMath::isCommandTtlValid(cmd.expiresAt, net.currentEpoch(), net.isTimeSynced())) {
+14         rejectReason = "EXPIRED_TTL";
+15     } else {
+16         // Canonical signature payload matches RequestService.open() on server.
+17         String signedPayload = cmd.nonce + "|" + cmd.deviceId + "|" + String(cmd.doorId) + "|" +
+18                                String(static_cast<long long>(cmd.expiresAt)) + "|" + cmd.tokenHash;
+19         String expectedSig = CryptoAuth::hmacSha256Hex(cfg.deviceSecret, signedPayload);
+20         String actualSig = cmd.signature;
+21         actualSig.toLowerCase();
+22         if (!CryptoAuth::safeEquals(expectedSig, actualSig)) {
+23             rejectReason = "BAD_SIGNATURE";
+24         } else if (cfg.requireBleToken) {
+25             bool tokenFresh = (activeBleToken.length() > 0) && ((nowMs - activeBleTokenSetMs) <= kBleTokenTtlMs);
+26             String providedHash = tokenFresh ? CryptoAuth::sha256Hex(activeBleToken) : "";
+27             String expectedHash = cmd.tokenHash;
+28             expectedHash.toLowerCase();
+29             if (!tokenFresh || !CryptoAuth::safeEquals(providedHash, expectedHash))
